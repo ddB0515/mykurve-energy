@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy, CONF_API_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import StateType
+from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from mykurve import MyKurveApi
 from mykurve.data_classes import ConsumptionGraph, Dashboard, TimeRange
@@ -22,6 +23,15 @@ from .const import DOMAIN, CONF_ACC_NUMBER
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(minutes=5)
+
+
+def _device_info(entry: ConfigEntry) -> DeviceInfo:
+    """Device info shared by all MyKurve sensors so they group under one device."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer="MyKurve",
+    )
 
 @dataclass(frozen=True, kw_only=True)
 class MyKurveSensorEntityDescription(SensorEntityDescription):
@@ -138,6 +148,7 @@ class MyKurveSensor(SensorEntity):
         """Set up the sensor with the initial values."""
         self._attr_unique_id = description.key
         self._attr_name = description.name
+        self._attr_device_info = _device_info(entry)
         self.entity_description = description
 
     async def async_update(self) -> None:
@@ -177,6 +188,7 @@ class MyKurveConsumptionSensor(SensorEntity):
         """Set up the sensor with the initial values."""
         self._attr_unique_id = description.key
         self._attr_name = description.name
+        self._attr_device_info = _device_info(entry)
         self.entity_description = description
 
     async def async_update(self) -> None:
