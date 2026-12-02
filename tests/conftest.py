@@ -1,0 +1,65 @@
+"""Fixtures for MyKurve Energy tests."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from mykurve import MyKurveApi
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    """Let Home Assistant load custom_components/ in every test."""
+    yield
+
+
+def make_dashboard(balance: float = 12.34):
+    """A dashboard with just the fields the sensors read."""
+    return SimpleNamespace(
+        lastMeterReading=1500.5,
+        tariffHistory=SimpleNamespace(tariffInForceNow=SimpleNamespace(rate=0.25)),
+        combinedBalance=balance,
+        todaysUsage=4.2,
+        todaysUsageCost=1.05,
+    )
+
+
+def make_consumption():
+    """A consumption graph with just the fields the sensors read."""
+    return SimpleNamespace(
+        consumptionMeter=SimpleNamespace(
+            totalPagedConsumptionValue=88.0,
+            totalPagedConsumptionCost=22.0,
+        )
+    )
+
+
+@pytest.fixture
+def mock_api():
+    """Replace every MyKurve API call with a mock."""
+    with (
+        patch.object(
+            MyKurveApi,
+            "get_token",
+            AsyncMock(return_value=SimpleNamespace(access_token="token", expires_in=3600)),
+        ),
+        patch.object(
+            MyKurveApi,
+            "get_accounts",
+            AsyncMock(
+                return_value=SimpleNamespace(accounts=[SimpleNamespace(accountNumber="12345")])
+            ),
+        ),
+        patch.object(
+            MyKurveApi, "get_dashboard", AsyncMock(return_value=make_dashboard())
+        ) as get_dashboard,
+        patch.object(
+            MyKurveApi,
+            "get_consumption_graph",
+            AsyncMock(return_value=make_consumption()),
+        ) as get_consumption_graph,
+    ):
+        yield SimpleNamespace(
+            get_dashboard=get_dashboard, get_consumption_graph=get_consumption_graph
+        )
