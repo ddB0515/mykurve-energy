@@ -11,9 +11,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 from mykurve.data_classes import ConsumptionGraph, Dashboard
 
 from .const import DOMAIN
@@ -22,17 +22,16 @@ from .coordinator import (
     MyKurveDashboardCoordinator,
     MyKurveData,
 )
+from .entity import mykurve_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    """Device info shared by all MyKurve sensors so they group under one device."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=entry.title,
-        manufacturer="MyKurve",
-    )
+def _timestamp(value: str | datetime | None) -> datetime | None:
+    """Kurve sends dates as ISO strings; the library passes them through unparsed."""
+    if value is None or isinstance(value, datetime):
+        return value
+    return dt_util.parse_datetime(value)
 
 @dataclass(frozen=True, kw_only=True)
 class MyKurveSensorEntityDescription(SensorEntityDescription):
@@ -83,6 +82,77 @@ ENERGY_METER_SENSOR_TYPES = (
         native_unit_of_measurement="GBP",
         state_class=SensorStateClass.TOTAL,
         value_fn=lambda res: res.todaysUsageCost,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_valve_status",
+        icon="mdi:valve",
+        name="Valve status",
+        value_fn=lambda res: res.valveStatus,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_emergency_credit_remaining_gbp",
+        icon="mdi:cash-lock-open",
+        name="Emergency credit remaining",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        value_fn=lambda res: res.emergencyCreditRemaining,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_emergency_credit_allowance_gbp",
+        icon="mdi:cash-lock",
+        name="Emergency credit allowance",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        value_fn=lambda res: res.emergencyCreditAllowance,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_credit_threshold_gbp",
+        icon="mdi:cash-minus",
+        name="Credit threshold",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        value_fn=lambda res: res.creditThreshold,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_last_meter_reading",
+        icon="mdi:clock-check-outline",
+        name="Last meter reading",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda res: _timestamp(res.lastMeterReadingDate),
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_standing_charge",
+        icon="mdi:cash-sync",
+        name="Standing charge",
+        # A daily rate, not an amount of money, so no MONETARY device class.
+        native_unit_of_measurement="GBP/day",
+        value_fn=lambda res: res.tariffHistory.tariffInForceNow.standingCharge,
+    ),
+    # Empty for most accounts, so off until someone turns them on.
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_last_payment_gbp",
+        icon="mdi:cash-plus",
+        name="Last payment",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        entity_registry_enabled_default=False,
+        value_fn=lambda res: res.lastPayAmount,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_debt_amount_gbp",
+        icon="mdi:cash-remove",
+        name="Debt amount",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        entity_registry_enabled_default=False,
+        value_fn=lambda res: res.agedDebtAmount,
+    ),
+    MyKurveSensorEntityDescription(
+        key=f"{DOMAIN}_payment_plan",
+        icon="mdi:calendar-clock",
+        name="Payment plan",
+        entity_registry_enabled_default=False,
+        value_fn=lambda res: res.paymentPlan,
     ),
 )
 
@@ -145,7 +215,7 @@ class MyKurveSensor(CoordinatorEntity[MyKurveDashboardCoordinator], SensorEntity
         super().__init__(coordinator)
         self._attr_unique_id = description.key
         self._attr_name = description.name
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = mykurve_device_info(entry)
         self.entity_description = description
 
     @property
@@ -173,7 +243,7 @@ class MyKurveConsumptionSensor(
         super().__init__(coordinator)
         self._attr_unique_id = description.key
         self._attr_name = description.name
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = mykurve_device_info(entry)
         self.entity_description = description
 
     @property

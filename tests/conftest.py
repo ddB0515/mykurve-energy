@@ -18,10 +18,23 @@ def make_dashboard(balance: float = 12.34):
     """A dashboard with just the fields the sensors read."""
     return SimpleNamespace(
         lastMeterReading=1500.5,
-        tariffHistory=SimpleNamespace(tariffInForceNow=SimpleNamespace(rate=0.25)),
+        tariffHistory=SimpleNamespace(
+            tariffInForceNow=SimpleNamespace(rate=0.25, standingCharge=0.782)
+        ),
         combinedBalance=balance,
         todaysUsage=4.2,
         todaysUsageCost=1.05,
+        valveStatus="Connected",
+        emergencyCreditIsActive=False,
+        isEmergencyCreditAvailable=True,
+        emergencyCreditRemaining=5.0,
+        emergencyCreditAllowance=5.0,
+        creditThreshold=0.0,
+        # Kurve's format, passed through as a string by the library.
+        lastMeterReadingDate="2026-12-02T18:32:55+00:00",
+        lastPayAmount=None,
+        agedDebtAmount=0,
+        paymentPlan=None,
     )
 
 

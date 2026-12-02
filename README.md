@@ -14,6 +14,27 @@ shown when you set up 2FA on mykurve.com, not a one-time code) in the
 "2FA secret" field — the integration generates codes from it automatically on
 every login/token refresh. Leave it blank if your account doesn't use 2FA.
 
+## Sensors
+
+From the MyKurve dashboard:
+
+- Energy usage kWh (meter reading, for the Energy dashboard)
+- Energy price usage (unit rate)
+- Remaining balance
+- Today's usage and Today's usage cost
+- Valve status (as reported by MyKurve, e.g. `Connected`)
+- Emergency credit active and Emergency credit available (on/off)
+- Emergency credit remaining and Emergency credit allowance
+- Credit threshold
+- Last meter reading (time)
+- Standing charge (GBP per day)
+- Last payment, Debt amount and Payment plan: disabled by default because most
+  accounts don't use them. Enable them from the device page if you need them.
+
+From the monthly consumption graph:
+
+- Monthly usage and Monthly usage cost
+
 ## Updates and errors
 
 The sensors update every 5 minutes, using two requests to MyKurve: one for the

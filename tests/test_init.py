@@ -27,6 +27,26 @@ ALL_KEYS = [
     "mykurve_energy_monthly_consumption_cost_gbp",
 ]
 
+NEW_SENSOR_KEYS = [
+    "mykurve_energy_valve_status",
+    "mykurve_energy_emergency_credit_remaining_gbp",
+    "mykurve_energy_emergency_credit_allowance_gbp",
+    "mykurve_energy_credit_threshold_gbp",
+    "mykurve_energy_last_meter_reading",
+    "mykurve_energy_standing_charge",
+]
+
+DISABLED_SENSOR_KEYS = [
+    "mykurve_energy_last_payment_gbp",
+    "mykurve_energy_debt_amount_gbp",
+    "mykurve_energy_payment_plan",
+]
+
+BINARY_SENSOR_KEYS = [
+    "mykurve_energy_emergency_credit_active",
+    "mykurve_energy_emergency_credit_available",
+]
+
 
 def _entry(hass: HomeAssistant) -> MockConfigEntry:
     entry = MockConfigEntry(
@@ -39,8 +59,8 @@ def _entry(hass: HomeAssistant) -> MockConfigEntry:
     return entry
 
 
-def _state(hass: HomeAssistant, unique_id: str):
-    entity_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, unique_id)
+def _state(hass: HomeAssistant, unique_id: str, platform: str = "sensor"):
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
     assert entity_id is not None, unique_id
     return hass.states.get(entity_id)
 
@@ -70,6 +90,39 @@ async def test_setup_creates_all_sensors(hass: HomeAssistant, mock_api) -> None:
     # One call per data source, not one per sensor.
     assert mock_api.get_dashboard.await_count == 1
     assert mock_api.get_consumption_graph.await_count == 1
+
+
+async def test_dashboard_detail_sensors(hass: HomeAssistant, mock_api) -> None:
+    """The extra dashboard sensors read their fields; rarely used ones start disabled."""
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    states = {key: _state(hass, key).state for key in NEW_SENSOR_KEYS}
+    assert states == {
+        "mykurve_energy_valve_status": "Connected",
+        "mykurve_energy_emergency_credit_remaining_gbp": "5.0",
+        "mykurve_energy_emergency_credit_allowance_gbp": "5.0",
+        "mykurve_energy_credit_threshold_gbp": "0.0",
+        "mykurve_energy_last_meter_reading": "2026-12-02T18:32:55+00:00",
+        "mykurve_energy_standing_charge": "0.782",
+    }
+    binary = {
+        key: _state(hass, key, "binary_sensor").state for key in BINARY_SENSOR_KEYS
+    }
+    assert binary == {
+        "mykurve_energy_emergency_credit_active": "off",
+        "mykurve_energy_emergency_credit_available": "on",
+    }
+
+    registry = er.async_get(hass)
+    for key in DISABLED_SENSOR_KEYS:
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, key)
+        assert entity_id is not None, key
+        assert registry.async_get(entity_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity_id) is None
+    # All dashboard entities still share one request.
+    assert mock_api.get_dashboard.await_count == 1
 
 
 async def test_setup_retries_when_api_is_down(hass: HomeAssistant, mock_api) -> None:
