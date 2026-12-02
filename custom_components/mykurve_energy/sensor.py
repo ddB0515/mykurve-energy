@@ -1,28 +1,29 @@
 """Support for MyKurve Energy Pricing data"""
 
 from __future__ import annotations
-from datetime import timedelta, datetime
+from datetime import datetime
 import logging
-import asyncio
 from dataclasses import dataclass
 from collections.abc import Callable
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription, SensorDeviceClass, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy, CONF_API_TOKEN
+from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from mykurve import MyKurveApi
-from mykurve.data_classes import ConsumptionGraph, Dashboard, TimeRange
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from mykurve.data_classes import ConsumptionGraph, Dashboard
 
-from . import MyKurveAuth
-from .const import DOMAIN, CONF_ACC_NUMBER
+from .const import DOMAIN
+from .coordinator import (
+    MyKurveConsumptionCoordinator,
+    MyKurveDashboardCoordinator,
+    MyKurveData,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-SCAN_INTERVAL = timedelta(minutes=5)
 
 
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
@@ -116,94 +117,68 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """MyKurve Energy Sensor Setup"""
-    myKurveAuth: MyKurveAuth = hass.data[DOMAIN][entry.entry_id]
+    data: MyKurveData = hass.data[DOMAIN][entry.entry_id]
 
+    # The coordinators already hold data from their first refresh, so the sensors
+    # don't need to update before being added.
     async_add_entities(
-        (MyKurveSensor(myKurveAuth, entry, description)
-        for description in ENERGY_METER_SENSOR_TYPES),
-        True
+        MyKurveSensor(data.dashboard, entry, description)
+        for description in ENERGY_METER_SENSOR_TYPES
     )
     async_add_entities(
-        (MyKurveConsumptionSensor(myKurveAuth, entry, description)
-        for description in MONTHLY_CONSUMPTION_SENSOR_TYPES),
-        True
+        MyKurveConsumptionSensor(data.consumption, entry, description)
+        for description in MONTHLY_CONSUMPTION_SENSOR_TYPES
     )
 
-class MyKurveSensor(SensorEntity):
+class MyKurveSensor(CoordinatorEntity[MyKurveDashboardCoordinator], SensorEntity):
     """Entity object for MyKurve Energy sensor"""
 
     entity_description: MyKurveSensorEntityDescription
 
     def __init__(
         self,
-        mykurveauth: MyKurveAuth,
+        coordinator: MyKurveDashboardCoordinator,
         entry: ConfigEntry,
         description: MyKurveSensorEntityDescription,
     ) -> None:
-        self.dashboard = None
-        self.mykurve_auth = mykurveauth
-        self.api = MyKurveApi()
-        self.entry = entry
-
         """Set up the sensor with the initial values."""
+        super().__init__(coordinator)
         self._attr_unique_id = description.key
         self._attr_name = description.name
         self._attr_device_info = _device_info(entry)
         self.entity_description = description
 
-    async def async_update(self) -> None:
-        """Get the MyKurve Energy data from the web service"""
-        # if self._price and self._price.end_at >= utcnow():
-        #     return  # Power price data is still valid
-
-        async with asyncio.timeout(30):
-            await self.mykurve_auth.async_get_access_token()
-            token = self.entry.data[CONF_API_TOKEN]
-            acc_number = self.entry.data[CONF_ACC_NUMBER]
-            _LOGGER.debug(f"Updated info for account: {acc_number}")
-            self.dashboard = await self.api.get_dashboard(token, acc_number)
-
     @property
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.dashboard)
+        if self.coordinator.data is None:
+            return None
+        return self.entity_description.value_fn(self.coordinator.data)
 
 
-class MyKurveConsumptionSensor(SensorEntity):
+class MyKurveConsumptionSensor(
+    CoordinatorEntity[MyKurveConsumptionCoordinator], SensorEntity
+):
     """Entity object for MyKurve Energy monthly consumption sensor"""
 
     entity_description: MyKurveConsumptionSensorEntityDescription
 
     def __init__(
         self,
-        mykurveauth: MyKurveAuth,
+        coordinator: MyKurveConsumptionCoordinator,
         entry: ConfigEntry,
         description: MyKurveConsumptionSensorEntityDescription,
     ) -> None:
-        self.consumption = None
-        self.mykurve_auth = mykurveauth
-        self.api = MyKurveApi()
-        self.entry = entry
-
         """Set up the sensor with the initial values."""
+        super().__init__(coordinator)
         self._attr_unique_id = description.key
         self._attr_name = description.name
         self._attr_device_info = _device_info(entry)
         self.entity_description = description
 
-    async def async_update(self) -> None:
-        """Get the MyKurve Energy monthly consumption data from the web service"""
-
-        async with asyncio.timeout(30):
-            await self.mykurve_auth.async_get_access_token()
-            token = self.entry.data[CONF_API_TOKEN]
-            acc_number = self.entry.data[CONF_ACC_NUMBER]
-            _LOGGER.debug(f"Updated monthly consumption for account: {acc_number}")
-            self.consumption = await self.api.get_consumption_graph(
-                token, acc_number, TimeRange.MONTH, 0
-            )
-
     @property
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.consumption)
+        if self.coordinator.data is None:
+            return None
+        return self.entity_description.value_fn(self.coordinator.data)

@@ -1,5 +1,6 @@
 """The MyKurve Energy integration."""
 
+import asyncio
 from datetime import datetime
 import logging
 
@@ -14,6 +15,11 @@ from homeassistant.core import HomeAssistant
 
 from mykurve import MyKurveApi
 from .const import CONF_ACC_NUMBER, CONF_MFA_SECRET, CONF_TOKEN_EXPIRY, DOMAIN
+from .coordinator import (
+    MyKurveConsumptionCoordinator,
+    MyKurveDashboardCoordinator,
+    MyKurveData,
+)
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR]
@@ -21,8 +27,17 @@ PLATFORMS = [Platform.SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up MyKurve Energy from a config entry."""
 
+    auth = MyKurveAuth(hass, entry)
+    dashboard = MyKurveDashboardCoordinator(hass, entry, auth)
+    consumption = MyKurveConsumptionCoordinator(hass, entry, auth)
+
+    # If MyKurve can't be reached, these raise ConfigEntryNotReady and Home Assistant
+    # retries the setup later, instead of adding sensors that never update.
+    await dashboard.async_config_entry_first_refresh()
+    await consumption.async_config_entry_first_refresh()
+
     hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = MyKurveAuth(hass, entry)
+    hass.data[DOMAIN][entry.entry_id] = MyKurveData(auth, dashboard, consumption)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -42,19 +57,22 @@ class MyKurveAuth:
         self._api = MyKurveApi()
         self._entry = entry
         self._hass = hass
+        # Both coordinators can ask for a token at the same time; only log in once.
+        self._lock = asyncio.Lock()
 
     async def _get_entry_token(self):
         _LOGGER.debug("_get_entry_token")
-        # No token saved, generate one
-        if (
-            CONF_TOKEN_EXPIRY not in self._entry.data
-            or CONF_API_TOKEN not in self._entry.data
-        ):
-            await self._update_token()
+        async with self._lock:
+            # No token saved, generate one
+            if (
+                CONF_TOKEN_EXPIRY not in self._entry.data
+                or CONF_API_TOKEN not in self._entry.data
+            ):
+                await self._update_token()
 
-        # Token is expired, generate a new one
-        if self._entry.data[CONF_TOKEN_EXPIRY] <= datetime.now().timestamp():
-            await self._update_token()
+            # Token is expired, generate a new one
+            if self._entry.data[CONF_TOKEN_EXPIRY] <= datetime.now().timestamp():
+                await self._update_token()
 
         return self._entry.data[CONF_API_TOKEN]
 
@@ -68,9 +86,7 @@ class MyKurveAuth:
         account_no = account.accounts[0].accountNumber
         expire_time = datetime.now().timestamp() + token.expires_in
 
-        _LOGGER.debug("New token: %s", token.access_token)
-        _LOGGER.debug("Account: %s", account_no)
-        _LOGGER.debug("expire_time: %s", expire_time)
+        _LOGGER.debug("Token refreshed, expires at %s", expire_time)
         self._hass.config_entries.async_update_entry(
             self._entry,
             data={
@@ -82,8 +98,13 @@ class MyKurveAuth:
         )
 
     async def async_get_access_token(self):
-        _LOGGER.debug("async_get_access_token")
         """Get API Token from HASS Storage"""
+        _LOGGER.debug("async_get_access_token")
         token = await self._get_entry_token()
 
         return token
+
+    async def async_get_token_and_account(self) -> tuple[str, str]:
+        """Return a valid access token and the account number it belongs to."""
+        token = await self._get_entry_token()
+        return token, self._entry.data[CONF_ACC_NUMBER]
