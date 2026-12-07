@@ -51,12 +51,16 @@ def make_consumption():
 @pytest.fixture
 def mock_api():
     """Replace every MyKurve API call with a mock."""
+    logins = 0
+
+    async def get_token(*args, **kwargs):
+        # A new token on every login, so tests can tell which one a request used.
+        nonlocal logins
+        logins += 1
+        return SimpleNamespace(access_token=f"token-{logins}", expires_in=3600)
+
     with (
-        patch.object(
-            MyKurveApi,
-            "get_token",
-            AsyncMock(return_value=SimpleNamespace(access_token="token", expires_in=3600)),
-        ),
+        patch.object(MyKurveApi, "get_token", AsyncMock(side_effect=get_token)) as get_token_mock,
         patch.object(
             MyKurveApi,
             "get_accounts",
@@ -74,5 +78,7 @@ def mock_api():
         ) as get_consumption_graph,
     ):
         yield SimpleNamespace(
-            get_dashboard=get_dashboard, get_consumption_graph=get_consumption_graph
+            get_token=get_token_mock,
+            get_dashboard=get_dashboard,
+            get_consumption_graph=get_consumption_graph,
         )
