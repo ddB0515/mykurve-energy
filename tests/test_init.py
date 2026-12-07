@@ -15,7 +15,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .conftest import make_dashboard
+from mykurve.exceptions import NotAuthenticated
+
+from .conftest import make_consumption, make_dashboard
 
 ALL_KEYS = [
     "mykurve_energy_usage_kwh",
@@ -153,6 +155,72 @@ async def test_sensors_recover_after_failed_poll(hass: HomeAssistant, mock_api) 
     await _poll(hass)
     assert _state(hass, "mykurve_energy_remaining_balance_gbp").state == "9.99"
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_relogin_when_token_rejected(hass: HomeAssistant, mock_api) -> None:
+    """A 401 on a poll logs in once and retries; both data requests use the new token."""
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_api.get_token.await_count == 1
+
+    # Kurve stops accepting the first token, well before its expiry.
+    async def reject_old(token, *args):
+        if token == "token-1":
+            raise NotAuthenticated("Token rejected: 401")
+        return make_dashboard(balance=9.99)
+
+    async def reject_old_consumption(token, *args):
+        if token == "token-1":
+            raise NotAuthenticated("Token rejected: 401")
+        return make_consumption()
+
+    mock_api.get_dashboard.side_effect = reject_old
+    mock_api.get_consumption_graph.side_effect = reject_old_consumption
+    await _poll(hass)
+
+    # One new login, and both data requests end up on the new token.
+    assert mock_api.get_token.await_count == 2
+    assert _state(hass, "mykurve_energy_remaining_balance_gbp").state == "9.99"
+    assert _state(hass, "mykurve_energy_monthly_consumption_kwh").state == "88.0"
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_stale_rejection_keeps_new_token(hass: HomeAssistant, mock_api) -> None:
+    """A rejection of a token that was already replaced doesn't force another login.
+
+    Both coordinators can get a 401 for the old token in the same poll; the second
+    one must reuse the token the first one fetched.
+    """
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    auth = hass.data[DOMAIN][entry.entry_id].auth
+
+    await auth.async_invalidate_token("token-1")
+    token, _ = await auth.async_get_token_and_account()
+    assert token == "token-2"
+
+    # The other coordinator now reports its 401 for the old token.
+    await auth.async_invalidate_token("token-1")
+    token, _ = await auth.async_get_token_and_account()
+    assert token == "token-2"
+    assert mock_api.get_token.await_count == 2
+
+
+async def test_token_rejected_twice_fails_update(hass: HomeAssistant, mock_api) -> None:
+    """If the new token is rejected too, the update fails instead of looping."""
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_api.get_dashboard.side_effect = NotAuthenticated("Token rejected: 401")
+    await _poll(hass)
+
+    assert _state(hass, "mykurve_energy_remaining_balance_gbp").state == STATE_UNAVAILABLE
+    # One login at setup, one retry: no more.
+    assert mock_api.get_token.await_count == 2
+    assert mock_api.get_dashboard.await_count == 3  # setup, rejected, retry rejected
 
 
 async def test_unload(hass: HomeAssistant, mock_api) -> None:

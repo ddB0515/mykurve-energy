@@ -19,7 +19,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from mykurve import MyKurveApi
 from mykurve.data_classes import ConsumptionGraph, Dashboard, TimeRange
-from mykurve.exceptions import AuthenticationFailed, MfaCodeRequired, MyKurveApiException
+from mykurve.exceptions import (
+    AuthenticationFailed,
+    MfaCodeRequired,
+    MyKurveApiException,
+    NotAuthenticated,
+)
 
 from .const import DOMAIN
 
@@ -64,7 +69,15 @@ class MyKurveCoordinator(DataUpdateCoordinator[_DataT]):
         try:
             async with asyncio.timeout(UPDATE_TIMEOUT):
                 token, account_number = await self._auth.async_get_token_and_account()
-                return await self._fetch(token, account_number)
+                try:
+                    return await self._fetch(token, account_number)
+                except NotAuthenticated:
+                    # Kurve can reject a token before its expiry (e.g. after a
+                    # password change). Log in again and retry once; a second
+                    # rejection is reported as a failed update below.
+                    await self._auth.async_invalidate_token(token)
+                    token, account_number = await self._auth.async_get_token_and_account()
+                    return await self._fetch(token, account_number)
         except (AuthenticationFailed, MfaCodeRequired) as err:
             raise UpdateFailed(f"MyKurve login failed, check your credentials: {err}") from err
         except TimeoutError as err:

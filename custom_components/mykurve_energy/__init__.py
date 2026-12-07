@@ -108,3 +108,15 @@ class MyKurveAuth:
         """Return a valid access token and the account number it belongs to."""
         token = await self._get_entry_token()
         return token, self._entry.data[CONF_ACC_NUMBER]
+
+    async def async_invalidate_token(self, token: str) -> None:
+        """Mark a token Kurve rejected as expired, so the next request logs in again."""
+        async with self._lock:
+            # The other coordinator may already have replaced it with a new one.
+            if self._entry.data.get(CONF_API_TOKEN) != token:
+                return
+            _LOGGER.debug("MyKurve rejected the access token, logging in again")
+            self._hass.config_entries.async_update_entry(
+                self._entry,
+                data={**self._entry.data, CONF_TOKEN_EXPIRY: 0},
+            )
