@@ -14,7 +14,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
-def make_dashboard(balance: float = 12.34):
+def make_dashboard(balance: float = 12.34, todays_cost: float = 1.05):
     """A dashboard with just the fields the sensors read."""
     return SimpleNamespace(
         lastMeterReading=1500.5,
@@ -23,7 +23,7 @@ def make_dashboard(balance: float = 12.34):
         ),
         combinedBalance=balance,
         todaysUsage=4.2,
-        todaysUsageCost=1.05,
+        todaysUsageCost=todays_cost,
         valveStatus="Connected",
         emergencyCreditIsActive=False,
         isEmergencyCreditAvailable=True,
@@ -38,12 +38,12 @@ def make_dashboard(balance: float = 12.34):
     )
 
 
-def make_consumption():
+def make_consumption(cost: float = 22.0):
     """A consumption graph with just the fields the sensors read."""
     return SimpleNamespace(
         consumptionMeter=SimpleNamespace(
             totalPagedConsumptionValue=88.0,
-            totalPagedConsumptionCost=22.0,
+            totalPagedConsumptionCost=cost,
         )
     )
 
