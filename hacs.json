@@ -1,5 +1,6 @@
 {
   "name": "MyKurve Energy",
   "render_readme": true,
-  "iot_class": "cloud_polling"
+  "iot_class": "cloud_polling",
+  "homeassistant": "2026.3.0"
 }

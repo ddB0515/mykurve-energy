@@ -14,6 +14,12 @@ shown when you set up 2FA on mykurve.com, not a one-time code) in the
 "2FA secret" field — the integration generates codes from it automatically on
 every login/token refresh. Leave it blank if your account doesn't use 2FA.
 
+Home Assistant stores the password and the 2FA secret as plain text in its
+configuration (`.storage/core.config_entries`), like other integrations that log in
+with a password. Anyone who can read your Home Assistant files or an unencrypted
+backup can read them, so keep backups encrypted. The access token is kept in
+memory only; the integration logs in again after a restart.
+
 ## Sensors
 
 From the MyKurve dashboard:
