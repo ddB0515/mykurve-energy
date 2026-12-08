@@ -12,6 +12,7 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.httpx_client import get_async_client
 from mykurve import MyKurveApi
 from mykurve.exceptions import AuthenticationFailed, MfaCodeRequired, MyKurveApiException
 
@@ -34,7 +35,7 @@ class MyKurveConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def _validate_input(self, user_input):
-        api = MyKurveApi()
+        api = MyKurveApi(client=get_async_client(self.hass))
 
         try:
             async with asyncio.timeout(30):

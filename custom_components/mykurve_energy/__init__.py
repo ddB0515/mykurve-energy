@@ -12,6 +12,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.httpx_client import get_async_client
 
 from mykurve import MyKurveApi
 from .const import CONF_ACC_NUMBER, CONF_MFA_SECRET, CONF_TOKEN_EXPIRY, DOMAIN
@@ -24,8 +25,18 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
+# Versions up to 1.4.2 saved the access token in the config entry.
+_STORED_TOKEN_KEYS = (CONF_API_TOKEN, CONF_TOKEN_EXPIRY, CONF_ACC_NUMBER)
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up MyKurve Energy from a config entry."""
+
+    # The token is kept in memory now, so remove the one an earlier version saved.
+    if any(key in entry.data for key in _STORED_TOKEN_KEYS):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={k: v for k, v in entry.data.items() if k not in _STORED_TOKEN_KEYS},
+        )
 
     auth = MyKurveAuth(hass, entry)
     dashboard = MyKurveDashboardCoordinator(hass, entry, auth)
@@ -53,70 +64,50 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 class MyKurveAuth:
+    """Logs in to MyKurve and keeps the access token in memory.
+
+    The token is not saved: after a restart the integration logs in again.
+    """
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        self._api = MyKurveApi()
+        # Home Assistant's shared HTTP client. Without it the library opens a new
+        # client for every request, which sets up TLS on the event loop.
+        self.api = MyKurveApi(client=get_async_client(hass))
         self._entry = entry
-        self._hass = hass
         # Both coordinators can ask for a token at the same time; only log in once.
         self._lock = asyncio.Lock()
+        self._token: str | None = None
+        self._token_expiry: float = 0
+        self._account_number: str | None = None
 
-    async def _get_entry_token(self):
-        _LOGGER.debug("_get_entry_token")
-        async with self._lock:
-            # No token saved, generate one
-            if (
-                CONF_TOKEN_EXPIRY not in self._entry.data
-                or CONF_API_TOKEN not in self._entry.data
-            ):
-                await self._update_token()
-
-            # Token is expired, generate a new one
-            if self._entry.data[CONF_TOKEN_EXPIRY] <= datetime.now().timestamp():
-                await self._update_token()
-
-        return self._entry.data[CONF_API_TOKEN]
-
-    async def _update_token(self):
+    async def _update_token(self) -> None:
         _LOGGER.debug("_update_token")
         username = self._entry.data[CONF_USERNAME]
         password = self._entry.data[CONF_PASSWORD]
         mfa_secret = self._entry.data.get(CONF_MFA_SECRET) or None
-        token = await self._api.get_token(username, password, mfa_secret=mfa_secret)
-        account = await self._api.get_accounts(token.access_token)
-        account_no = account.accounts[0].accountNumber
+        token = await self.api.get_token(username, password, mfa_secret=mfa_secret)
+        account = await self.api.get_accounts(token.access_token)
         expire_time = datetime.now().timestamp() + token.expires_in
 
+        # Set together, and only after both requests worked.
+        self._account_number = account.accounts[0].accountNumber
+        self._token = token.access_token
+        self._token_expiry = expire_time
         _LOGGER.debug("Token refreshed, expires at %s", expire_time)
-        self._hass.config_entries.async_update_entry(
-            self._entry,
-            data={
-                **self._entry.data,
-                CONF_API_TOKEN: token.access_token,
-                CONF_ACC_NUMBER: account_no,
-                CONF_TOKEN_EXPIRY: expire_time,
-            },
-        )
-
-    async def async_get_access_token(self):
-        """Get API Token from HASS Storage"""
-        _LOGGER.debug("async_get_access_token")
-        token = await self._get_entry_token()
-
-        return token
 
     async def async_get_token_and_account(self) -> tuple[str, str]:
         """Return a valid access token and the account number it belongs to."""
-        token = await self._get_entry_token()
-        return token, self._entry.data[CONF_ACC_NUMBER]
+        async with self._lock:
+            # No token yet, or it has expired: log in.
+            if self._token is None or self._token_expiry <= datetime.now().timestamp():
+                await self._update_token()
+            return self._token, self._account_number
 
     async def async_invalidate_token(self, token: str) -> None:
-        """Mark a token Kurve rejected as expired, so the next request logs in again."""
+        """Forget a token Kurve rejected, so the next request logs in again."""
         async with self._lock:
             # The other coordinator may already have replaced it with a new one.
-            if self._entry.data.get(CONF_API_TOKEN) != token:
+            if self._token != token:
                 return
             _LOGGER.debug("MyKurve rejected the access token, logging in again")
-            self._hass.config_entries.async_update_entry(
-                self._entry,
-                data={**self._entry.data, CONF_TOKEN_EXPIRY: 0},
-            )
+            self._token = None
