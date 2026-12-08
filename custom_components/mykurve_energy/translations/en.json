@@ -1,0 +1,26 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MyKurve Login Credentials",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "mfa_secret": "2FA secret (only if 2FA is enabled)"
+        },
+        "data_description": {
+          "mfa_secret": "The base32 secret shown when you set up 2FA on your MyKurve account. Leave blank if 2FA is not enabled."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Invalid authentication",
+      "mfa_required": "This account requires 2FA. Enter your 2FA secret to continue.",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "Account is already configured"
+    }
+  }
+}
