@@ -10,9 +10,15 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.mykurve_energy.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, STATE_UNAVAILABLE
+from homeassistant.const import (
+    CONF_API_TOKEN,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util import dt as dt_util
 
 from mykurve.exceptions import NotAuthenticated
@@ -221,6 +227,63 @@ async def test_token_rejected_twice_fails_update(hass: HomeAssistant, mock_api) 
     # One login at setup, one retry: no more.
     assert mock_api.get_token.await_count == 2
     assert mock_api.get_dashboard.await_count == 3  # setup, rejected, retry rejected
+
+
+async def test_token_is_not_saved(hass: HomeAssistant, mock_api) -> None:
+    """The access token stays in memory: nothing is added to the config entry."""
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert dict(entry.data) == {CONF_USERNAME: "user@example.com", CONF_PASSWORD: "secret"}
+
+    # A new login after a rejected token doesn't save anything either.
+    auth = hass.data[DOMAIN][entry.entry_id].auth
+    await auth.async_invalidate_token("token-1")
+    assert await auth.async_get_token_and_account() == ("token-2", "12345")
+    assert dict(entry.data) == {CONF_USERNAME: "user@example.com", CONF_PASSWORD: "secret"}
+
+
+async def test_saved_token_from_older_version_is_removed(
+    hass: HomeAssistant, mock_api
+) -> None:
+    """A token saved by 1.4.2 or older is deleted and not used; setup logs in."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="MyKurve Energy: user@example.com",
+        data={
+            CONF_USERNAME: "user@example.com",
+            CONF_PASSWORD: "secret",
+            "mfa_secret": "JBSWY3DPEHPK3PXP",
+            CONF_API_TOKEN: "saved-token",
+            "expires": 99999999999,
+            "acc_number": "99999",
+        },
+        unique_id=f"{DOMAIN}_user@example.com",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert dict(entry.data) == {
+        CONF_USERNAME: "user@example.com",
+        CONF_PASSWORD: "secret",
+        "mfa_secret": "JBSWY3DPEHPK3PXP",
+    }
+    assert mock_api.get_token.await_count == 1
+    mock_api.get_dashboard.assert_awaited_once_with("token-1", "12345")
+
+
+async def test_uses_home_assistants_http_client(hass: HomeAssistant, mock_api) -> None:
+    """Requests go through Home Assistant's shared httpx client."""
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    data = hass.data[DOMAIN][entry.entry_id]
+    assert data.auth.api._client is get_async_client(hass)
+    # Both coordinators share the one API object.
+    assert data.dashboard._api is data.auth.api
+    assert data.consumption._api is data.auth.api
 
 
 async def test_unload(hass: HomeAssistant, mock_api) -> None:

@@ -17,7 +17,6 @@ import httpx
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from mykurve import MyKurveApi
 from mykurve.data_classes import ConsumptionGraph, Dashboard, TimeRange
 from mykurve.exceptions import (
     AuthenticationFailed,
@@ -60,7 +59,7 @@ class MyKurveCoordinator(DataUpdateCoordinator[_DataT]):
             update_interval=UPDATE_INTERVAL,
         )
         self._auth = auth
-        self._api = MyKurveApi()
+        self._api = auth.api
 
     async def _fetch(self, token: str, account_number: str) -> _DataT:
         raise NotImplementedError
@@ -82,9 +81,10 @@ class MyKurveCoordinator(DataUpdateCoordinator[_DataT]):
             raise UpdateFailed(f"MyKurve login failed, check your credentials: {err}") from err
         except TimeoutError as err:
             raise UpdateFailed("Timed out waiting for MyKurve") from err
-        except (httpx.HTTPError, MyKurveApiException, RuntimeError) as err:
-            # The mykurve library raises RuntimeError for unexpected HTTP status codes
-            # and wraps login connection errors in it.
+        except (httpx.HTTPError, MyKurveApiException) as err:
+            # The mykurve library raises ApiException for unexpected HTTP status codes
+            # and for a failed login request. The data requests let httpx's own
+            # connection and timeout errors through.
             raise UpdateFailed(f"Error talking to MyKurve: {err}") from err
 
 

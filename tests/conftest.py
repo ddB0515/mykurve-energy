@@ -79,6 +79,8 @@ def mock_api():
     ):
         yield SimpleNamespace(
             get_token=get_token_mock,
+            # A token to return once a test has replaced get_token's side effect.
+            token=SimpleNamespace(access_token="token-retry", expires_in=3600),
             get_dashboard=get_dashboard,
             get_consumption_graph=get_consumption_graph,
         )
